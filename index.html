@@ -1,0 +1,723 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sira · Post-mortem</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #F5F5F2; color: #1a1a1a; min-height: 100vh; }
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+.header { background: #26364D; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 50; }
+.header h1 { font-size: 14px; font-weight: 500; color: #fff; letter-spacing: 0.08em; text-transform: uppercase; }
+.header p { font-size: 11px; color: #8C999E; margin-top: 1px; }
+.badge-count { background: #947D6B; color: #fff; font-size: 11px; padding: 3px 10px; border-radius: 20px; }
+
+.nav { background: #ffffff; border-bottom: 2px solid #D0C8C0; display: flex; overflow-x: auto; }
+.nav-btn { padding: 13px 18px; font-size: 14px; font-weight: 700; color: #111111; border: none; background: #ffffff; cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap; margin-bottom: -2px; }
+.nav-btn.active { color: #947D6B; border-bottom-color: #947D6B; }
+.nav-btn:hover:not(.active) { background: #F0EDE9; }
+
+.main { flex: 1; padding: 16px 20px; max-width: 900px; width: 100%; margin: 0 auto; }
+.top-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.stat-pill { background: #fff; border: 1.5px solid #B0A89E; border-radius: 20px; padding: 5px 12px; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 5px; white-space: nowrap; color: #222; font-weight: 500; }
+.stat-pill.on { background: #26364D; border-color: #26364D; color: #fff; }
+.stat-pill.on .pill-num { color: #fff; }
+.pill-num { font-weight: 700; font-size: 12px; color: #26364D; }
+.dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.d-all{background:#26364D}.d-sec{background:#E24B4A}.d-qual{background:#947D6B}.d-del{background:#BA7517}.d-com{background:#185FA5}.d-mat{background:#8C999E}
+.spacer { flex: 1; }
+
+.btn-add { background: #947D6B; color: #ffffff; border: 2px solid #7A6356; border-radius: 8px; padding: 9px 18px; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.btn-add:hover { background: #7A6356; }
+.btn-bleu { background: #26364D; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.btn-outline-bleu { background: #fff; color: #26364D; border: 2px solid #26364D; border-radius: 8px; padding: 7px 14px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.btn-outline-bleu:hover { background: #26364D; color: #fff; }
+.btn-archive-toggle { background: #fff; color: #555; border: 1.5px solid #B0A89E; border-radius: 8px; padding: 7px 14px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.btn-archive-toggle:hover { background: #F0EDE9; }
+
+.list { display: flex; flex-direction: column; gap: 8px; }
+
+.card { background: #fff; border-radius: 8px; border: 1px solid #C8C2BB; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; }
+.card:hover { border-color: #947D6B; }
+.card.closed { background: #F5F5F2; border: 1px solid #E0DBD4; opacity: 0.6; }
+.card.closed .card-desc { text-decoration: line-through; color: #999; }
+
+.prio-bar { width: 3px; border-radius: 2px; align-self: stretch; flex-shrink: 0; }
+.ph{background:#E24B4A}.pm{background:#EF9F27}.pb{background:#E0DBD4}
+.badges { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; min-width: 82px; }
+.badge { font-size: 10px; padding: 3px 8px; border-radius: 20px; font-weight: 600; text-align: center; white-space: nowrap; }
+.b-sec{background:#FCEBEB;color:#A32D2D}.b-qual{background:#F0EAE4;color:#5C4535}.b-del{background:#FAEEDA;color:#854F0B}.b-com{background:#E6F1FB;color:#185FA5}.b-mat{background:#F1EFE8;color:#4A4A48}
+.b-sira{background:#DDE3EA;color:#1A2535}.b-st{background:#FFE8B8;color:#6B3300}
+.b-closed{background:#E8E8E8;color:#666666}
+
+.card-body { flex: 1; min-width: 0; }
+.card-desc { font-size: 14px; line-height: 1.5; margin-bottom: 5px; color: #1a1a1a; }
+.card-meta span { font-size: 11px; color: #666; margin-right: 8px; }
+.action-note { font-size: 12px; color: #2D5A0E; background: #D6EDBE; border-radius: 6px; padding: 5px 8px; margin-top: 8px; }
+.action-input-wrap { display: flex; gap: 6px; margin-top: 6px; }
+.action-input-wrap input { flex: 1; border: 1px solid #C8C2BB; border-radius: 6px; padding: 5px 8px; font-size: 12px; font-family: inherit; background: #F5F5F2; color: #1a1a1a; }
+.action-input-wrap button { background: #947D6B; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.action-add-btn { font-size: 11px; background: #fff; border: 1px solid #C8C2BB; border-radius: 4px; padding: 3px 8px; cursor: pointer; color: #555; margin-top: 6px; display: inline-block; }
+
+.media-row { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+.media-thumb { width: 48px; height: 48px; border-radius: 6px; object-fit: cover; border: 1px solid #C8C2BB; cursor: pointer; }
+.media-vid-wrap { width: 48px; height: 48px; border-radius: 6px; background: #1A2535; border: 1px solid #C8C2BB; cursor: pointer; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; flex-shrink: 0; }
+.media-vid-wrap video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.play-icon { width: 16px; height: 16px; background: rgba(255,255,255,0.9); border-radius: 50%; display: flex; align-items: center; justify-content: center; position: relative; z-index: 1; }
+.play-icon::after { content:''; width:0; height:0; border-top:4px solid transparent; border-bottom:4px solid transparent; border-left:7px solid #1A2535; margin-left:2px; }
+
+.card-right { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }
+
+.close-btn { display: flex; align-items: center; gap: 6px; background: #ffffff; color: #333333; border: 2px solid #B0A89E; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: all 0.15s; }
+.close-btn:hover { border-color: #2D5A0E; color: #2D5A0E; }
+.close-btn.is-closed { background: #D6EDBE; color: #2D5A0E; border-color: #2D5A0E; }
+.close-btn .chk { width: 14px; height: 14px; border: 2px solid #999; border-radius: 3px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.close-btn.is-closed .chk { background: #2D5A0E; border-color: #2D5A0E; }
+.close-btn.is-closed .chk::after { content: '✓'; color: #fff; font-size: 10px; line-height: 1; }
+
+.empty { text-align: center; padding: 50px 20px; color: #666; font-size: 14px; background: #fff; border-radius: 8px; border: 1px solid #C8C2BB; }
+.sec-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+.sec-title { font-size: 12px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.06em; }
+
+.archive-banner { background: #F0EDE9; border: 1px solid #E0DBD4; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; font-size: 13px; color: #666; display: flex; align-items: center; justify-content: space-between; }
+.archive-count { font-weight: 600; color: #947D6B; }
+
+.rcard { background: #fff; border-radius: 8px; border: 1px solid #C8C2BB; padding: 16px 18px; margin-bottom: 14px; }
+.session-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+.session-row label { font-size: 11px; color: #555; text-transform: uppercase; display: block; margin-bottom: 3px; font-weight: 600; }
+.session-row input { border: 1px solid #C8C2BB; border-radius: 6px; padding: 6px 10px; font-size: 13px; font-family: inherit; background: #fff; color: #1a1a1a; }
+.rsec-title { font-size: 11px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #E0DBD4; padding-bottom: 6px; margin-bottom: 10px; }
+.rfooter { text-align: center; font-size: 11px; color: #999; margin-top: 20px; padding-top: 14px; border-top: 1px solid #E0DBD4; }
+
+.overlay { display: none; position: fixed; inset: 0; background: rgba(38,54,77,0.65); z-index: 100; align-items: flex-start; justify-content: center; padding: 20px; overflow-y: auto; }
+.overlay.open { display: flex; }
+.modal { background: #ffffff; border-radius: 12px; padding: 22px; width: 460px; max-width: 100%; margin: auto; border: 2px solid #B0A89E; }
+.modal-title { font-size: 15px; font-weight: 700; color: #26364D; margin-bottom: 18px; }
+.frow { margin-bottom: 12px; }
+.flabel { font-size: 11px; color: #444; margin-bottom: 5px; display: block; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
+.frow select, .frow input, .frow textarea { width: 100%; border: 2px solid #A09890; border-radius: 6px; padding: 9px 10px; font-size: 13px; font-family: inherit; background: #F8F6F4; color: #1a1a1a; display: block; }
+.frow textarea { resize: vertical; min-height: 80px; }
+.fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.toggle-wrap { display: flex; border: 2px solid #A09890; border-radius: 6px; overflow: hidden; }
+.toggle-btn { flex: 1; padding: 10px; font-size: 13px; font-weight: 600; border: none; cursor: pointer; background: #F0EDE9; color: #333333; }
+.toggle-btn.on { background: #26364D; color: #ffffff; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.modal-cancel { padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 6px; background: #ffffff; color: #333333; border: 2px solid #666666; }
+.modal-submit { padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; border-radius: 6px; background: #947D6B; color: #ffffff; border: 2px solid #7A6356; }
+.modal-submit:hover { background: #7A6356; }
+.manage-link { font-size: 12px; color: #7A6356; cursor: pointer; text-decoration: underline; margin-top: 4px; display: inline-block; }
+.proj-mgr { background: #F0EDE9; border-radius: 6px; padding: 10px; margin-top: 8px; border: 1px solid #C8C2BB; }
+.proj-add { display: flex; gap: 6px; }
+.proj-add input { flex: 1; border: 1px solid #A09890; border-radius: 6px; padding: 6px 8px; font-size: 12px; font-family: inherit; background: #fff; color: #1a1a1a; }
+.proj-add button { background: #26364D; color: #fff; border: none; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+.proj-tags { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+.proj-tag { background: #fff; border: 1px solid #C8C2BB; border-radius: 20px; padding: 2px 10px; font-size: 12px; display: flex; align-items: center; gap: 5px; color: #1a1a1a; }
+.proj-tag-del { cursor: pointer; color: #888; font-size: 14px; }
+.upload-zone { border: 2px dashed #A09890; border-radius: 6px; padding: 14px; text-align: center; cursor: pointer; background: #F0EDE9; }
+.upload-zone:hover { border-color: #947D6B; }
+.upload-hint { font-size: 13px; color: #444; }
+.upload-hint span { color: #7A6356; text-decoration: underline; }
+.preview-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.preview-wrap { position: relative; }
+.preview-img { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; border: 1px solid #C8C2BB; }
+.preview-vid { width: 56px; height: 56px; border-radius: 6px; border: 1px solid #C8C2BB; background: #1A2535; }
+.preview-del { position: absolute; top: -4px; right: -4px; width: 16px; height: 16px; background: #E24B4A; color: #fff; border-radius: 50%; border: none; font-size: 10px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+
+.pw-screen { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #26364D; }
+.pw-card { background: #ffffff; border-radius: 12px; padding: 32px; width: 320px; text-align: center; }
+.pw-logo { font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #26364D; text-transform: uppercase; margin-bottom: 4px; }
+.pw-sub { font-size: 12px; color: #666; margin-bottom: 20px; }
+.pw-input { width: 100%; border: 1.5px solid #C8C2BB; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; text-align: center; margin-bottom: 12px; background: #F5F5F2; color: #1a1a1a; display: block; }
+.pw-btn { width: 100%; background: #26364D; color: #ffffff; border: 3px solid #1a2535; border-radius: 6px; padding: 12px; font-size: 15px; font-weight: 700; cursor: pointer; display: block; }
+.pw-btn:hover { background: #1a2535; }
+.pw-err { font-size: 12px; color: #A32D2D; margin-top: 8px; background: #FCEBEB; padding: 6px 8px; border-radius: 4px; }
+
+.lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 200; align-items: center; justify-content: center; }
+.lightbox.open { display: flex; }
+.lightbox img, .lightbox video { max-width: 92vw; max-height: 88vh; border-radius: 8px; }
+.lb-close { position: absolute; top: 16px; right: 20px; color: #fff; font-size: 30px; cursor: pointer; background: none; border: none; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div id="pw-screen" class="pw-screen">
+  <div class="pw-card">
+    <div class="pw-logo">Sira Construction</div>
+    <div class="pw-sub">Post-mortem des enjeux terrain</div>
+    <input class="pw-input" type="password" id="pw-input" placeholder="Mot de passe" />
+    <button class="pw-btn" id="pw-btn">Accéder</button>
+    <div class="pw-err hidden" id="pw-err">Mot de passe incorrect</div>
+  </div>
+</div>
+
+<div id="main-app" class="app hidden">
+  <div class="header">
+    <div><h1>Sira · Post-mortem</h1><p>Enjeux terrain — rencontres périodiques</p></div>
+    <span class="badge-count" id="total-badge">0 enjeux</span>
+  </div>
+  <div class="nav">
+    <button class="nav-btn active" data-view="enjeux">Enjeux</button>
+    <button class="nav-btn" data-view="actions">Actions à prendre</button>
+    <button class="nav-btn" data-view="rapport">Rapport de rencontre</button>
+  </div>
+  <div class="main">
+
+    <div id="view-enjeux">
+      <div class="top-bar">
+        <div class="stat-pill on" id="pill-all" data-filter="all"><div class="dot d-all"></div><span class="pill-num" id="cnt-all">0</span><span>Tous</span></div>
+        <div class="stat-pill" id="pill-sec" data-filter="Sécurité"><div class="dot d-sec"></div><span class="pill-num" id="cnt-sec">0</span><span>Sécurité</span></div>
+        <div class="stat-pill" id="pill-qual" data-filter="Qualité / défauts"><div class="dot d-qual"></div><span class="pill-num" id="cnt-qual">0</span><span>Qualité</span></div>
+        <div class="stat-pill" id="pill-del" data-filter="Délais / planification"><div class="dot d-del"></div><span class="pill-num" id="cnt-del">0</span><span>Délais</span></div>
+        <div class="stat-pill" id="pill-com" data-filter="Communication"><div class="dot d-com"></div><span class="pill-num" id="cnt-com">0</span><span>Comm.</span></div>
+        <div class="stat-pill" id="pill-mat" data-filter="Matériaux / équipements"><div class="dot d-mat"></div><span class="pill-num" id="cnt-mat">0</span><span>Matériaux</span></div>
+        <div class="spacer"></div>
+        <button class="btn-add" id="btn-add-enjeux">+ Ajouter un enjeu</button>
+      </div>
+      <div class="archive-banner" id="archive-banner" style="display:none;">
+        <span>📁 <span class="archive-count" id="archive-count">0</span> enjeu(x) fermé(s) — action prise</span>
+        <button class="btn-archive-toggle" id="archive-toggle-btn">Voir les fermés</button>
+      </div>
+      <div id="enjeux-list"></div>
+      <div id="archive-list" style="display:none;margin-top:12px;"></div>
+    </div>
+
+    <div id="view-actions" class="hidden">
+      <div class="sec-header">
+        <span class="sec-title">Actions à prendre</span>
+        <button class="btn-add" id="btn-add-actions">+ Ajouter un enjeu</button>
+      </div>
+      <div id="actions-list"></div>
+    </div>
+
+    <div id="view-rapport" class="hidden">
+      <div class="rcard">
+        <div style="font-size:15px;font-weight:700;color:#26364D;margin-bottom:12px;">Rapport de rencontre</div>
+        <div class="session-row">
+          <div><label>Date</label><input type="date" id="session-date" /></div>
+          <div><label>Titre / no. rencontre</label><input type="text" id="session-titre" placeholder="ex. Rencontre Q2 2025" style="width:185px;" /></div>
+          <div><label>Animateur</label><input type="text" id="session-anim" placeholder="Nom..." style="width:130px;" /></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-bleu" id="btn-pdf">⬇ Télécharger PDF</button>
+          <button class="btn-outline-bleu" id="btn-drive">Sauvegarder sur Drive</button>
+        </div>
+      </div>
+      <div id="rapport-content"></div>
+    </div>
+
+  </div>
+</div>
+
+<div class="overlay" id="form-overlay">
+  <div class="modal">
+    <div class="modal-title">Nouvel enjeu terrain</div>
+    <div class="frow">
+      <label class="flabel">Projet</label>
+      <select id="f-projet"></select>
+      <span class="manage-link" id="manage-link">+ Gérer les projets</span>
+      <div class="proj-mgr hidden" id="proj-mgr">
+        <div class="proj-add">
+          <input type="text" id="new-proj" placeholder="Nom du projet..." />
+          <button id="btn-add-proj">Ajouter</button>
+        </div>
+        <div class="proj-tags" id="proj-tags"></div>
+      </div>
+    </div>
+    <div class="fgrid">
+      <div class="frow">
+        <label class="flabel">Catégorie</label>
+        <select id="f-cat">
+          <option>Sécurité</option>
+          <option>Qualité / défauts</option>
+          <option>Délais / planification</option>
+          <option>Communication</option>
+          <option>Matériaux / équipements</option>
+        </select>
+      </div>
+      <div class="frow">
+        <label class="flabel">Priorité</label>
+        <select id="f-prio">
+          <option value="haute">Haute</option>
+          <option value="moyenne">Moyenne</option>
+          <option value="basse">Basse</option>
+        </select>
+      </div>
+    </div>
+    <div class="frow">
+      <label class="flabel">S'applique à</label>
+      <div class="toggle-wrap">
+        <button class="toggle-btn on" id="btn-sira">Sira</button>
+        <button class="toggle-btn" id="btn-st">Sous-traitant</button>
+      </div>
+    </div>
+    <div class="frow hidden" id="st-row">
+      <label class="flabel">Nom du sous-traitant</label>
+      <input type="text" id="f-st" placeholder="ex. Électrique Martin..." />
+    </div>
+    <div class="frow">
+      <label class="flabel">Description de l'enjeu</label>
+      <textarea id="f-desc" placeholder="Décrivez l'enjeu observé sur le terrain..."></textarea>
+    </div>
+    <div class="frow">
+      <label class="flabel">Photos et vidéos</label>
+      <div class="upload-zone" id="upload-zone">
+        <div class="upload-hint">Cliquer pour <span>ajouter des photos ou vidéos</span></div>
+        <div style="font-size:11px;color:#777;margin-top:2px;">JPG, PNG, MP4, MOV — plusieurs fichiers acceptés</div>
+      </div>
+      <input type="file" id="media-input" accept="image/*,video/*" multiple style="display:none" />
+      <div class="preview-row" id="preview-row"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="modal-cancel" id="btn-cancel">Annuler</button>
+      <button class="modal-submit" id="btn-submit">Ajouter l'enjeu</button>
+    </div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox">
+  <button class="lb-close" id="lb-close">×</button>
+  <div id="lb-content"></div>
+</div>
+
+<script>
+const MOT_DE_PASSE = '1903';
+
+let projets = ['Résidence Morin', 'Chantier A-12', 'Commercial B-3', 'Projet Lac-Beauport'];
+let resp = 'Sira', activeFilter = 'all', pendingMedia = [];
+let showArchive = false;
+let enjeux = [];
+let nextId = 1;
+
+const catBadge = {'Sécurité':'b-sec','Qualité / défauts':'b-qual','Délais / planification':'b-del','Communication':'b-com','Matériaux / équipements':'b-mat'};
+const prioBar = {'haute':'ph','moyenne':'pm','basse':'pb'};
+const pillMap = {'all':'pill-all','Sécurité':'pill-sec','Qualité / défauts':'pill-qual','Délais / planification':'pill-del','Communication':'pill-com','Matériaux / équipements':'pill-mat'};
+const cntMap = {'Sécurité':'cnt-sec','Qualité / défauts':'cnt-qual','Délais / planification':'cnt-del','Communication':'cnt-com','Matériaux / équipements':'cnt-mat'};
+
+// ── CONNEXION ────────────────────────────────────────────────
+function checkPw() {
+  if (document.getElementById('pw-input').value === MOT_DE_PASSE) {
+    document.getElementById('pw-screen').classList.add('hidden');
+    document.getElementById('main-app').classList.remove('hidden');
+    init();
+  } else {
+    document.getElementById('pw-err').classList.remove('hidden');
+  }
+}
+
+// ── FERMETURE ────────────────────────────────────────────────
+function toggleClose(id) {
+  const e = enjeux.find(x => x.id === id);
+  if (e) { e.closed = !e.closed; renderAll(); }
+}
+
+function toggleArchive() {
+  showArchive = !showArchive;
+  document.getElementById('archive-toggle-btn').textContent = showArchive ? 'Masquer les fermés' : 'Voir les fermés';
+  document.getElementById('archive-list').style.display = showArchive ? 'block' : 'none';
+}
+
+// ── CARTES ───────────────────────────────────────────────────
+function renderCard(e, showInput) {
+  const appLabel = e.applique === 'Sous-traitant' ? (e.st || 'Sous-traitant') : 'Sira';
+  const appClass = e.applique === 'Sous-traitant' ? 'b-st' : 'b-sira';
+
+  let mediaHtml = '';
+  if (e.media && e.media.length > 0) {
+    const show = e.media.slice(0, 3), extra = e.media.length - 3;
+    mediaHtml = '<div class="media-row">' + show.map(m => m.type === 'image'
+      ? `<img class="media-thumb" src="${m.src}" data-lb-type="img" data-lb-src="${m.src}" />`
+      : `<div class="media-vid-wrap" data-lb-type="vid" data-lb-src="${m.src}"><video src="${m.src}" preload="metadata" muted></video><div class="play-icon"></div></div>`
+    ).join('') + (extra > 0 ? `<div style="width:48px;height:48px;border-radius:6px;background:#E0DBD4;display:flex;align-items:center;justify-content:center;font-size:11px;color:#555;">+${extra}</div>` : '') + '</div>';
+  }
+
+  let actionHtml = '';
+  if (!e.closed) {
+    if (e.action) {
+      actionHtml = `<div class="action-note">Action : ${e.action} <span class="clear-action" data-id="${e.id}" style="cursor:pointer;color:#999;font-size:11px;margin-left:4px;">×</span></div>`;
+    } else if (showInput) {
+      actionHtml = `<div class="action-input-wrap"><input type="text" id="ai-${e.id}" placeholder="Entrer l'action prise..." /><button class="save-action-btn" data-id="${e.id}">Sauvegarder</button></div>`;
+    } else {
+      actionHtml = `<button class="action-add-btn" data-id="${e.id}">+ Ajouter une action</button>`;
+    }
+  } else if (e.action) {
+    actionHtml = `<div class="action-note">Action : ${e.action}</div>`;
+  }
+
+  const closedClass = e.closed ? 'closed' : '';
+  const closeLabel = e.closed ? 'Fermé ✓' : 'Fermer';
+  const closeBtnClass = e.closed ? 'close-btn is-closed' : 'close-btn';
+
+  return `<div class="card ${closedClass}" id="card-${e.id}">
+    <div class="prio-bar ${prioBar[e.prio]}"></div>
+    <div class="badges">
+      <div class="badge ${catBadge[e.cat]}">${e.cat}</div>
+      <div class="badge ${appClass}">${appLabel}</div>
+      ${e.closed ? '<div class="badge b-closed">Fermé</div>' : ''}
+    </div>
+    <div class="card-body">
+      <div class="card-desc">${e.desc}</div>
+      <div class="card-meta"><span>${e.projet}</span><span>· ${e.date}</span></div>
+      ${mediaHtml}${actionHtml}
+    </div>
+    <div class="card-right">
+      <button class="${closeBtnClass} toggle-close-btn" data-id="${e.id}">
+        <div class="chk"></div>${closeLabel}
+      </button>
+    </div>
+  </div>`;
+}
+
+// ── DÉLÉGATION D'ÉVÉNEMENTS sur les listes ───────────────────
+function bindListEvents(container) {
+  container.addEventListener('click', function(e) {
+    const closeBtn = e.target.closest('.toggle-close-btn');
+    if (closeBtn) { toggleClose(Number(closeBtn.dataset.id)); return; }
+
+    const addBtn = e.target.closest('.action-add-btn');
+    if (addBtn) { renderAll(Number(addBtn.dataset.id)); return; }
+
+    const saveBtn = e.target.closest('.save-action-btn');
+    if (saveBtn) {
+      const id = Number(saveBtn.dataset.id);
+      const v = document.getElementById('ai-' + id).value.trim();
+      if (!v) return;
+      enjeux.find(x => x.id === id).action = v;
+      renderAll();
+      return;
+    }
+
+    const clearBtn = e.target.closest('.clear-action');
+    if (clearBtn) { enjeux.find(x => x.id === Number(clearBtn.dataset.id)).action = ''; renderAll(); return; }
+
+    const lbEl = e.target.closest('[data-lb-type]');
+    if (lbEl) { openLB(lbEl.dataset.lbType, lbEl.dataset.lbSrc); return; }
+  });
+}
+
+// ── RENDU ────────────────────────────────────────────────────
+function updateCounts() {
+  const open = enjeux.filter(e => !e.closed);
+  document.getElementById('cnt-all').textContent = open.length;
+  Object.entries(cntMap).forEach(([cat, id]) =>
+    document.getElementById(id).textContent = open.filter(e => e.cat === cat).length
+  );
+  const n = open.length;
+  document.getElementById('total-badge').textContent = n + ' enjeu' + (n > 1 ? 'x' : '') + ' ouvert' + (n > 1 ? 's' : '');
+}
+
+function renderAll(showInputFor) {
+  updateCounts();
+  Object.entries(pillMap).forEach(([k, id]) => document.getElementById(id).classList.toggle('on', k === activeFilter));
+
+  const openEnjeux = enjeux.filter(e => !e.closed);
+  const filtered = activeFilter === 'all' ? openEnjeux : openEnjeux.filter(e => e.cat === activeFilter);
+
+  const enjeuxList = document.getElementById('enjeux-list');
+  enjeuxList.innerHTML = filtered.length
+    ? '<div class="list">' + filtered.map(e => renderCard(e, e.id === showInputFor)).join('') + '</div>'
+    : '<div class="empty">Aucun enjeu ouvert dans cette catégorie.</div>';
+  bindListEvents(enjeuxList);
+
+  const closedEnjeux = enjeux.filter(e => e.closed);
+  const archiveBanner = document.getElementById('archive-banner');
+  archiveBanner.style.display = closedEnjeux.length > 0 ? 'flex' : 'none';
+  if (closedEnjeux.length > 0) document.getElementById('archive-count').textContent = closedEnjeux.length;
+
+  const archiveList = document.getElementById('archive-list');
+  archiveList.innerHTML = closedEnjeux.length
+    ? '<div style="font-size:11px;font-weight:600;color:#999;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;">Enjeux fermés</div><div class="list">' + closedEnjeux.map(e => renderCard(e, false)).join('') + '</div>'
+    : '';
+  bindListEvents(archiveList);
+
+  const sansAction = openEnjeux.filter(e => !e.action);
+  const actionsList = document.getElementById('actions-list');
+  actionsList.innerHTML = sansAction.length
+    ? '<div class="list">' + sansAction.map(e => renderCard(e, e.id === showInputFor)).join('') + '</div>'
+    : '<div class="empty">Tous les enjeux ouverts ont une action assignée.</div>';
+  bindListEvents(actionsList);
+
+  renderRapport();
+  renderProjetSelect();
+  renderProjTags();
+}
+
+// ── RAPPORT ───────────────────────────────────────────────────
+function renderRapport() {
+  const open = enjeux.filter(e => !e.closed);
+  const closed = enjeux.filter(e => e.closed);
+  const s = { t: enjeux.length, o: open.length, f: closed.length, a: open.filter(e => e.action).length };
+  let html = `<div class="rcard" style="margin-bottom:14px;"><div style="display:flex;gap:28px;flex-wrap:wrap;">
+    <div><div style="font-size:11px;color:#666;font-weight:600;">TOTAL</div><div style="font-size:24px;font-weight:700;color:#26364D;">${s.t}</div></div>
+    <div><div style="font-size:11px;color:#666;font-weight:600;">OUVERTS</div><div style="font-size:24px;font-weight:700;color:#A32D2D;">${s.o}</div></div>
+    <div><div style="font-size:11px;color:#666;font-weight:600;">AVEC ACTION</div><div style="font-size:24px;font-weight:700;color:#854F0B;">${s.a}</div></div>
+    <div><div style="font-size:11px;color:#666;font-weight:600;">FERMÉS</div><div style="font-size:24px;font-weight:700;color:#2D5A0E;">${s.f}</div></div>
+  </div></div>`;
+
+  if (open.length > 0) {
+    html += `<div style="margin-bottom:18px;"><div class="rsec-title">Enjeux ouverts (${open.length})</div><div class="list">` + open.map(e => {
+      const appLabel = e.applique === 'Sous-traitant' ? (e.st || 'Sous-traitant') : 'Sira';
+      const appClass = e.applique === 'Sous-traitant' ? 'b-st' : 'b-sira';
+      return `<div class="rcard" style="padding:10px 12px;margin-bottom:0;">
+        <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px;">
+          <div style="flex:1;font-size:13px;line-height:1.4;color:#1a1a1a;">${e.desc}</div>
+          <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0;"><div class="badge ${catBadge[e.cat]}">${e.cat}</div><div class="badge ${appClass}">${appLabel}</div></div>
+        </div>
+        <div style="font-size:11px;color:#666;">${e.projet} · ${e.date}</div>
+        ${e.action ? `<div style="font-size:12px;color:#2D5A0E;background:#D6EDBE;border-radius:4px;padding:4px 8px;margin-top:6px;">Action : ${e.action}</div>` : ''}
+      </div>`;
+    }).join('') + '</div></div>';
+  }
+
+  if (closed.length > 0) {
+    html += `<div style="margin-bottom:18px;"><div class="rsec-title">Enjeux fermés — action prise (${closed.length})</div><div class="list">` + closed.map(e => {
+      const appLabel = e.applique === 'Sous-traitant' ? (e.st || 'Sous-traitant') : 'Sira';
+      const appClass = e.applique === 'Sous-traitant' ? 'b-st' : 'b-sira';
+      return `<div class="rcard" style="padding:10px 12px;margin-bottom:0;opacity:0.7;">
+        <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px;">
+          <div style="flex:1;font-size:13px;line-height:1.4;color:#666;text-decoration:line-through;">${e.desc}</div>
+          <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0;"><div class="badge ${catBadge[e.cat]}">${e.cat}</div><div class="badge b-closed">Fermé</div></div>
+        </div>
+        <div style="font-size:11px;color:#666;">${e.projet} · ${e.date}</div>
+        ${e.action ? `<div style="font-size:12px;color:#2D5A0E;background:#D6EDBE;border-radius:4px;padding:4px 8px;margin-top:6px;">Action : ${e.action}</div>` : ''}
+      </div>`;
+    }).join('') + '</div></div>';
+  }
+
+  html += `<div class="rfooter">Sira Construction · Post-mortem terrain · Généré le ${new Date().toLocaleDateString('fr-CA')}</div>`;
+  document.getElementById('rapport-content').innerHTML = html;
+}
+
+// ── NAVIGATION ────────────────────────────────────────────────
+function gotoView(v) {
+  ['enjeux', 'actions', 'rapport'].forEach(x => document.getElementById('view-' + x).classList.toggle('hidden', x !== v));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+}
+
+// ── PROJETS ───────────────────────────────────────────────────
+function renderProjetSelect() {
+  const s = document.getElementById('f-projet'), c = s.value;
+  s.innerHTML = projets.map(p => `<option ${p === c ? 'selected' : ''}>${p}</option>`).join('');
+}
+function renderProjTags() {
+  document.getElementById('proj-tags').innerHTML = projets.map((p, i) =>
+    `<div class="proj-tag">${p}<span class="proj-tag-del" data-idx="${i}">×</span></div>`
+  ).join('');
+}
+
+// ── FORMULAIRE ────────────────────────────────────────────────
+function setResp(v) {
+  resp = v;
+  document.getElementById('btn-sira').classList.toggle('on', v === 'Sira');
+  document.getElementById('btn-st').classList.toggle('on', v === 'Sous-traitant');
+  document.getElementById('st-row').classList.toggle('hidden', v !== 'Sous-traitant');
+}
+function openForm() {
+  resp = 'Sira'; pendingMedia = [];
+  document.getElementById('btn-sira').classList.add('on');
+  document.getElementById('btn-st').classList.remove('on');
+  document.getElementById('st-row').classList.add('hidden');
+  document.getElementById('f-st').value = '';
+  document.getElementById('f-desc').value = '';
+  document.getElementById('preview-row').innerHTML = '';
+  document.getElementById('proj-mgr').classList.add('hidden');
+  renderProjetSelect();
+  document.getElementById('form-overlay').classList.add('open');
+}
+function closeForm() { document.getElementById('form-overlay').classList.remove('open'); }
+
+function renderPreviews() {
+  document.getElementById('preview-row').innerHTML = pendingMedia.map((m, i) =>
+    `<div class="preview-wrap">${m.type === 'image'
+      ? `<img class="preview-img" src="${m.src}" />`
+      : `<video class="preview-vid" src="${m.src}" muted></video>`
+    }<button class="preview-del" data-idx="${i}">×</button></div>`
+  ).join('');
+}
+
+function openLB(type, src) {
+  document.getElementById('lb-content').innerHTML = type === 'img'
+    ? `<img src="${src}" />`
+    : `<video src="${src}" controls autoplay style="max-width:92vw;max-height:88vh;border-radius:8px;"></video>`;
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLB() {
+  document.getElementById('lightbox').classList.remove('open');
+  document.getElementById('lb-content').innerHTML = '';
+}
+
+// ── PDF ───────────────────────────────────────────────────────
+function genererPDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  const dateS = document.getElementById('session-date').value || new Date().toLocaleDateString('fr-CA');
+  const titreS = document.getElementById('session-titre').value || 'Rencontre terrain';
+  const anim = document.getElementById('session-anim').value || '—';
+  const bronze = [148, 125, 107], bleu = [38, 54, 77], gris = [100, 100, 100];
+  let y = 0;
+
+  doc.setFillColor(...bleu); doc.rect(0, 0, 210, 28, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFontSize(13); doc.setFont('helvetica', 'bold'); doc.text('SIRA CONSTRUCTION', 14, 11);
+  doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text('Post-mortem des enjeux terrain', 14, 18);
+  doc.setFontSize(8); doc.text(`Rapport généré le ${new Date().toLocaleDateString('fr-CA')}`, 14, 24); y = 36;
+
+  doc.setFillColor(240, 240, 238); doc.rect(14, y, 182, 20, 'F');
+  doc.setTextColor(...bleu); doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.text(titreS, 18, y + 7);
+  doc.setTextColor(...gris); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text(`Date : ${dateS}   |   Animateur : ${anim}`, 18, y + 14); y += 26;
+
+  const open = enjeux.filter(e => !e.closed);
+  const closed = enjeux.filter(e => e.closed);
+  [['Total', enjeux.length], ['Ouverts', open.length], ['Avec action', open.filter(e => e.action).length], ['Fermés', closed.length]].forEach((s, i) => {
+    const x = 14 + i * 43;
+    doc.setFillColor(255, 255, 255); doc.setDrawColor(...bleu); doc.setLineWidth(0.3); doc.rect(x, y, 41, 14);
+    doc.setTextColor(...bronze); doc.setFontSize(14); doc.setFont('helvetica', 'bold'); doc.text(String(s[1]), x + 6, y + 9);
+    doc.setTextColor(...gris); doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.text(s[0], x + 6, y + 13);
+  }); y += 20;
+
+  const renderPDFSection = (list, title, isOpen) => {
+    if (!list.length) return;
+    if (y > 250) { doc.addPage(); y = 16; }
+    doc.setFillColor(...(isOpen ? bleu : [150, 150, 150]));
+    doc.rect(14, y, 182, 7, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFontSize(8); doc.setFont('helvetica', 'bold');
+    doc.text(`${title.toUpperCase()}  (${list.length})`, 17, y + 5); y += 10;
+    list.forEach(e => {
+      const appLabel = e.applique === 'Sous-traitant' ? (e.st || 'Sous-traitant') : 'Sira';
+      const descLines = doc.splitTextToSize(e.desc, 140);
+      const rowH = Math.max(18, descLines.length * 5 + (e.action ? 10 : 0) + 10);
+      if (y + rowH > 270) { doc.addPage(); y = 16; }
+      doc.setFillColor(isOpen ? 252 : 245, isOpen ? 252 : 245, isOpen ? 251 : 244);
+      doc.setDrawColor(210, 203, 196); doc.setLineWidth(0.2); doc.rect(14, y, 182, rowH, 'FD');
+      const pc = e.prio === 'haute' ? [226, 75, 74] : e.prio === 'moyenne' ? [239, 159, 39] : [208, 203, 196];
+      doc.setFillColor(...pc); doc.rect(14, y, 2, rowH, 'F');
+      doc.setTextColor(...(isOpen ? bleu : [130, 130, 130]));
+      doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text(descLines, 20, y + 6);
+      const my = y + descLines.length * 5 + 3;
+      doc.setTextColor(...gris); doc.setFontSize(7); doc.setFont('helvetica', 'normal');
+      doc.text(`${e.projet}  ·  ${e.date}  ·  ${appLabel}`, 20, my);
+      if (e.action) { doc.setFillColor(214, 237, 190); doc.rect(20, my + 3, 170, 7, 'F'); doc.setTextColor(45, 90, 14); doc.setFontSize(7); doc.text(doc.splitTextToSize('Action : ' + e.action, 165), 22, my + 7); }
+      if (!isOpen) { doc.setTextColor(45, 90, 14); doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.text('FERMÉ ✓', 170, y + 6); }
+      y += rowH + 3;
+    }); y += 6;
+  };
+
+  renderPDFSection(open, 'Enjeux ouverts', true);
+  renderPDFSection(closed, 'Enjeux fermés — action prise', false);
+
+  if (y > 270) { doc.addPage(); y = 16; }
+  doc.setDrawColor(...bleu); doc.setLineWidth(0.3); doc.line(14, y, 196, y); y += 5;
+  doc.setTextColor(...gris); doc.setFontSize(7); doc.setFont('helvetica', 'normal');
+  doc.text('Sira Construction  ·  Post-mortem terrain  ·  Confidentiel — usage interne', 105, y, { align: 'center' });
+  doc.save(`Sira_Postmortem_${titreS.replace(/\s+/g, '_')}_${dateS}.pdf`);
+}
+
+// ── INIT & EVENTS ─────────────────────────────────────────────
+function init() {
+  document.getElementById('session-date').value = new Date().toISOString().split('T')[0];
+  renderAll();
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+
+  // Connexion
+  document.getElementById('pw-btn').addEventListener('click', checkPw);
+  document.getElementById('pw-input').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') checkPw();
+  });
+
+  // Navigation onglets
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => gotoView(btn.dataset.view));
+  });
+
+  // Filtres pills
+  document.querySelectorAll('.stat-pill').forEach(pill => {
+    pill.addEventListener('click', () => { activeFilter = pill.dataset.filter; renderAll(); });
+  });
+
+  // Boutons ajouter enjeu
+  document.getElementById('btn-add-enjeux').addEventListener('click', openForm);
+  document.getElementById('btn-add-actions').addEventListener('click', openForm);
+
+  // Archive toggle
+  document.getElementById('archive-toggle-btn').addEventListener('click', toggleArchive);
+
+  // Formulaire — toggle Sira/ST
+  document.getElementById('btn-sira').addEventListener('click', () => setResp('Sira'));
+  document.getElementById('btn-st').addEventListener('click', () => setResp('Sous-traitant'));
+
+  // Formulaire — gérer projets
+  document.getElementById('manage-link').addEventListener('click', () => {
+    document.getElementById('proj-mgr').classList.toggle('hidden');
+  });
+  document.getElementById('btn-add-proj').addEventListener('click', () => {
+    const input = document.getElementById('new-proj');
+    const v = input.value.trim();
+    if (!v || projets.includes(v)) return;
+    projets.push(v);
+    input.value = '';
+    renderProjetSelect();
+    renderProjTags();
+  });
+  document.getElementById('proj-tags').addEventListener('click', function(e) {
+    const del = e.target.closest('.proj-tag-del');
+    if (del) { projets.splice(Number(del.dataset.idx), 1); renderProjetSelect(); renderProjTags(); }
+  });
+
+  // Formulaire — médias
+  document.getElementById('upload-zone').addEventListener('click', () => {
+    document.getElementById('media-input').click();
+  });
+  document.getElementById('media-input').addEventListener('change', function(e) {
+    Array.from(e.target.files).forEach(file => {
+      const r = new FileReader();
+      r.onload = ev => {
+        pendingMedia.push({ src: ev.target.result, type: file.type.startsWith('video') ? 'video' : 'image' });
+        renderPreviews();
+      };
+      r.readAsDataURL(file);
+    });
+    e.target.value = '';
+  });
+  document.getElementById('preview-row').addEventListener('click', function(e) {
+    const del = e.target.closest('.preview-del');
+    if (del) { pendingMedia.splice(Number(del.dataset.idx), 1); renderPreviews(); }
+  });
+
+  // Formulaire — annuler / soumettre
+  document.getElementById('btn-cancel').addEventListener('click', closeForm);
+  document.getElementById('btn-submit').addEventListener('click', function() {
+    const cat = document.getElementById('f-cat').value;
+    const prio = document.getElementById('f-prio').value;
+    const projet = document.getElementById('f-projet').value;
+    const desc = document.getElementById('f-desc').value.trim();
+    const st = document.getElementById('f-st').value.trim();
+    if (!desc) { alert('Veuillez entrer une description.'); return; }
+    if (resp === 'Sous-traitant' && !st) { alert('Veuillez entrer le nom du sous-traitant.'); return; }
+    enjeux.unshift({ id: nextId++, cat, prio, projet, desc, applique: resp, st, closed: false, date: new Date().toISOString().split('T')[0], media: [...pendingMedia], action: '' });
+    closeForm();
+    renderAll();
+  });
+
+  // Fermer overlay en cliquant l'arrière-plan
+  document.getElementById('form-overlay').addEventListener('click', function(e) {
+    if (e.target === this) closeForm();
+  });
+
+  // Lightbox
+  document.getElementById('lightbox').addEventListener('click', closeLB);
+  document.getElementById('lb-close').addEventListener('click', closeLB);
+
+  // Rapport PDF / Drive
+  document.getElementById('btn-pdf').addEventListener('click', genererPDF);
+  document.getElementById('btn-drive').addEventListener('click', () => {
+    alert("Dans l'app déployée, le PDF sera automatiquement sauvegardé dans le dossier 'Post-mortem' de votre Google Drive Sira une fois le compte Google Workspace connecté.");
+  });
+
+});
+</script>
+</body>
+</html>
